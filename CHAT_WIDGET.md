@@ -10,7 +10,11 @@ A polished, embeddable chat widget styled to match **FORMHOUSE** (`#171918` / `#
 - `src/components/chat-widget/embed.jsx` — `mountChatWidget(target, props)` React DOM helper.
 - `src/components/chat-widget/index.js` — Barrel exports for React apps.
 - `src/components/chat-widget/embed-static.js` — Zero-build ES module bridge used by `index.html` (reuses the exact same `chatClient.js` and `ChatWidget.css`).
-- `tests/chatClient.test.mjs` — Automated unit tests using Node’s built-in test runner.
+- `supabase/functions/formhouse-chat/index.ts` — Supabase Edge Function proxy that holds AI provider secrets server-side.
+- `supabase/functions/_shared/cors.ts` — Reusable CORS allowlist helper for Edge Functions.
+- `supabase/config.toml` — Edge Function configuration (`verify_jwt = false` for public widget; flip to `true` once Auth login is added).
+- `tests/chatClient.test.mjs` — Automated client unit tests using Node’s built-in test runner.
+- `tests/edgeFunction.test.mjs` — Automated Edge Function handler and CORS unit tests.
 
 ## Run Immediately (Demo Mode)
 
@@ -111,6 +115,42 @@ Return JSON containing `reply` (also accepts `content`, `text`, `output`, or `me
 }
 ```
 
+## Deploy With Supabase Edge Functions (Recommended)
+
+This repo includes a ready-to-deploy Edge Function at `supabase/functions/formhouse-chat/index.ts` for project `reelkaro` (`rxnmzicurxfhpxdnrkbs`). Store your AI provider key strictly in **Supabase Edge Function Secrets** (encrypted at rest on Supabase—never in frontend code):
+
+```bash
+# 1. Link the project (once)
+supabase link --project-ref rxnmzicurxfhpxdnrkbs
+
+# 2. Set encrypted server-side secrets (OpenAI-compatible example)
+supabase secrets set AI_API_KEY="YOUR_PROVIDER_KEY"
+supabase secrets set AI_PROVIDER="openai"
+supabase secrets set AI_MODEL="gpt-4o-mini"
+supabase secrets set ALLOWED_ORIGINS="https://gym-management-system.vercel.app,http://127.0.0.1:4173"
+
+# Or for Gemini:
+# supabase secrets set AI_PROVIDER="gemini" AI_MODEL="gemini-2.5-flash" AI_API_KEY="YOUR_GEMINI_KEY"
+
+# 3. Deploy the Edge Function
+supabase functions deploy formhouse-chat
+```
+
+*(You can also set the same secrets in the Supabase Dashboard under **Edge Functions → Secrets**.)*
+
+Once deployed, point the widget at your Edge Function URL:
+
+```html
+<script>
+  window.__FORMHOUSE_CHAT_CONFIG__ = {
+    endpoint: 'https://rxnmzicurxfhpxdnrkbs.supabase.co/functions/v1/formhouse-chat',
+    position: 'bottom-right',
+  }
+</script>
+```
+
+> **Note:** `supabase/config.toml` sets `verify_jwt = false` so the widget works without a login flow. Add rate limiting or flip `verify_jwt = true` and pass the user’s Supabase Auth JWT in `Authorization` once member sign-in is enabled.
+
 ## Security Guidelines
 
 - **Never put AI provider secrets** (OpenAI, Anthropic, Gemini, etc.) or Supabase `service_role` keys in frontend code, `VITE_*` variables, or widget headers.
@@ -137,5 +177,5 @@ Override CSS custom properties on `.fh-chat-widget`:
 Run the unit tests with Node (zero extra dependencies):
 
 ```bash
-node --test tests/chatClient.test.mjs
+node --test tests/chatClient.test.mjs tests/edgeFunction.test.mjs
 ```

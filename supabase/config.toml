@@ -1,0 +1,9 @@
+# Supabase CLI configuration for gym-management-system (reelkaro / rxnmzicurxfhpxdnrkbs)
+#
+# By default, the chat widget is embedded without Supabase Auth login in the UI,
+# so verify_jwt is disabled here and the function enforces CORS allowlists plus
+# strict input validation. If you add Supabase Auth sign-in for members/staff,
+# set verify_jwt = true and pass the user's session JWT in Authorization.
+
+[functions.formhouse-chat]
+verify_jwt = false
