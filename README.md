@@ -13,3 +13,6 @@ https://web-coder.sidercontent.com/u/U05XHWLXJ6L/web-coder/6b0d4b6dd3e350873ff15
 
 ## Run locally
 npx serve .
+
+## Chat widget
+See [CHAT_WIDGET.md](./CHAT_WIDGET.md) for the embeddable Formhouse chat widget setup, demo mode details, backend API contract, and security notes.
