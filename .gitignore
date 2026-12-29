@@ -1,0 +1,11 @@
+# Local environment files and secrets (never commit)
+.env
+.env.*
+!.env.example
+supabase/.env
+supabase/.env.*
+!supabase/.env.example
+
+# Dependencies and build output
+node_modules/
+dist/

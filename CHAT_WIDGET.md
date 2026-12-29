@@ -10,9 +10,10 @@ A polished, embeddable chat widget styled to match **FORMHOUSE** (`#171918` / `#
 - `src/components/chat-widget/embed.jsx` — `mountChatWidget(target, props)` React DOM helper.
 - `src/components/chat-widget/index.js` — Barrel exports for React apps.
 - `src/components/chat-widget/embed-static.js` — Zero-build ES module bridge used by `index.html` (reuses the exact same `chatClient.js` and `ChatWidget.css`).
-- `supabase/functions/formhouse-chat/index.ts` — Supabase Edge Function proxy that holds AI provider secrets server-side.
+- `supabase/functions/formhouse-chat/index.ts` — Supabase Edge Function proxy with Gemini and OpenAI-compatible support, validation, bounded payload size, timeout handling, per-isolate rate limiting, and redacted error logging.
 - `supabase/functions/_shared/cors.ts` — Reusable CORS allowlist helper for Edge Functions.
 - `supabase/config.toml` — Edge Function configuration (`verify_jwt = false` for public widget; flip to `true` once Auth login is added).
+- `supabase/.env.example` — Template listing server-side secret/config variable names only (no secret values).
 - `tests/chatClient.test.mjs` — Automated client unit tests using Node’s built-in test runner.
 - `tests/edgeFunction.test.mjs` — Automated Edge Function handler and CORS unit tests.
 
@@ -115,41 +116,52 @@ Return JSON containing `reply` (also accepts `content`, `text`, `output`, or `me
 }
 ```
 
-## Deploy With Supabase Edge Functions (Recommended)
+## Supabase Edge Function Wiring (Google Gemini / OpenAI-Compatible)
 
-This repo includes a ready-to-deploy Edge Function at `supabase/functions/formhouse-chat/index.ts` for project `reelkaro` (`rxnmzicurxfhpxdnrkbs`). Store your AI provider key strictly in **Supabase Edge Function Secrets** (encrypted at rest on Supabase—never in frontend code):
-
-```bash
-# 1. Link the project (once)
-supabase link --project-ref rxnmzicurxfhpxdnrkbs
-
-# 2. Set encrypted server-side secrets (OpenAI-compatible example)
-supabase secrets set AI_API_KEY="YOUR_PROVIDER_KEY"
-supabase secrets set AI_PROVIDER="openai"
-supabase secrets set AI_MODEL="gpt-4o-mini"
-supabase secrets set ALLOWED_ORIGINS="https://gym-management-system.vercel.app,http://127.0.0.1:4173"
-
-# Or for Gemini:
-# supabase secrets set AI_PROVIDER="gemini" AI_MODEL="gemini-2.5-flash" AI_API_KEY="YOUR_GEMINI_KEY"
-
-# 3. Deploy the Edge Function
-supabase functions deploy formhouse-chat
-```
-
-*(You can also set the same secrets in the Supabase Dashboard under **Edge Functions → Secrets**.)*
-
-Once deployed, point the widget at your Edge Function URL:
+Based on `SUPABASE.md` (`https://rxnmzicurxfhpxdnrkbs.supabase.co`) and `supabase/config.toml` (`[functions.formhouse-chat]`), `index.html` is pre-wired to:
 
 ```html
 <script>
-  window.__FORMHOUSE_CHAT_CONFIG__ = {
+  window.__FORMHOUSE_CHAT_CONFIG__ = window.__FORMHOUSE_CHAT_CONFIG__ || {
     endpoint: 'https://rxnmzicurxfhpxdnrkbs.supabase.co/functions/v1/formhouse-chat',
-    position: 'bottom-right',
+    timeoutMs: 25000,
   }
 </script>
 ```
 
-> **Note:** `supabase/config.toml` sets `verify_jwt = false` so the widget works without a login flow. Add rate limiting or flip `verify_jwt = true` and pass the user’s Supabase Auth JWT in `Authorization` once member sign-in is enabled.
+No API keys are placed in `index.html` or any `VITE_*` frontend variable. To force local demo mode in a static page, define `window.__FORMHOUSE_CHAT_CONFIG__ = { mode: 'demo' }` before loading `embed-static.js`.
+
+### Required Server-Side Environment Variables (Edge Function Secrets)
+
+See `supabase/.env.example` for the full template. Configure values directly in **Supabase Dashboard → Edge Functions → Secrets** (or via `supabase secrets set --env-file supabase/.env --project-ref rxnmzicurxfhpxdnrkbs`) — never paste secret values into chat or commit `.env` files:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` or `AI_API_KEY` | Yes | Server-side provider API key (`GEMINI_API_KEY` is preferred for Gemini; `AI_API_KEY` works for existing setups). |
+| `AI_PROVIDER` | Recommended | `gemini` or `openai` (OpenAI-compatible). Defaults to `gemini` if `GEMINI_API_KEY` is set without `AI_API_URL`, otherwise `openai`. |
+| `GEMINI_MODEL` or `AI_MODEL` | Recommended | Configurable model ID enabled for your API key (validated against safe characters). Code defaults are `gemini-2.5-flash` / `gpt-4o-mini` if unset. |
+| `AI_API_URL` | Optional | Custom `https://` OpenAI-compatible completions URL (ignored in native `gemini` mode). |
+| `ALLOWED_ORIGINS` | Required in prod | Comma-separated allowed browser origins (e.g., your production and preview app origins). Outside `localhost` / `127.0.0.1`, requests fail closed (`403`) when unset. |
+| `AI_TIMEOUT_MS` | Optional | Upstream timeout in milliseconds (clamped `1000..30000`, default `20000`). |
+| `RATE_LIMIT_MAX_REQUESTS` | Optional | Per-isolate requests per window (default `20`). |
+| `RATE_LIMIT_WINDOW_MS` | Optional | Per-isolate rate limit window in ms (default `60000`). |
+
+### Abuse Protections & Auth Note
+
+- Strict CORS origin allowlist (fail-closed outside localhost when `ALLOWED_ORIGINS` is unset).
+- `POST` + `OPTIONS` only (`405` with `Allow` header), `application/json` required (`415`), bounded `16 KB` raw body (`413`), `1000`-char message limit, `12`-message history cap, and `'user' | 'assistant'` role filtering.
+- Bounded per-isolate sliding-window rate limiter (`429` with `Retry-After`). Because Edge Function isolates are stateless and scale horizontally, pair with gateway/Upstash rate limiting or flip `verify_jwt = true` in `supabase/config.toml` once member Auth sign-in is enabled.
+- Structured upstream error logs redact raw keys and key prefixes (`AIza...`, `sk-...`, `Bearer ...`) and never log user prompts or return raw provider error bodies.
+
+### Deploy Command (when ready)
+
+```bash
+supabase link --project-ref rxnmzicurxfhpxdnrkbs
+supabase secrets set --env-file supabase/.env --project-ref rxnmzicurxfhpxdnrkbs
+supabase functions deploy formhouse-chat
+```
+
+*(Repo code and tests verify the handler locally; confirm deployment status and live provider connectivity separately after deploying and setting secrets in Supabase.)*
 
 ## Security Guidelines
 
